@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mon–Thu Carpool Schedule</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --text: #0f172a;
+    --muted: #475569;
+    --blue: #1d4ed8;
+    --green: #15803d;
+    --border: #cbd5e1;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    max-width: 540px;
+    margin: 0 auto;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.4;
+  }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .subtitle { font-size: 0.92rem; color: var(--muted); margin-bottom: 14px; }
+  .status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .status { font-size: 0.85rem; color: var(--muted); min-height: 1.2em; }
+  .refresh-btn {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    background: #fff;
+    color: var(--text);
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .day-card {
+    background: var(--card);
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  }
+  .day-title {
+    font-size: 1.15rem;
+    font-weight: 700;
+    margin: 0 0 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e2e8f0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .badge {
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: var(--blue);
+  }
+  .badge.open { background: #fef3c7; color: #92400e; }
+  fieldset { border: none; padding: 0; margin: 0 0 14px; }
+  fieldset:last-child { margin-bottom: 0; }
+  legend {
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .btn-group { display: flex; flex-wrap: wrap; gap: 8px; }
+  button.toggle {
+    min-width: 68px;
+    min-height: 44px;
+    padding: 8px 14px;
+    font-size: 1rem;
+    font-weight: 600;
+    border-radius: 8px;
+    border: 2px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button.toggle:focus-visible,
+  button.reset-btn:focus-visible,
+  button.refresh-btn:focus-visible {
+    outline: 3px solid #2563eb;
+    outline-offset: 2px;
+  }
+  button.toggle[data-role="driver"][aria-pressed="true"] {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #ffffff;
+  }
+  button.toggle[data-role="rider"][aria-pressed="true"] {
+    background: var(--green);
+    border-color: var(--green);
+    color: #ffffff;
+  }
+  .reset-btn {
+    width: 100%;
+    min-height: 46px;
+    margin-top: 8px;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: #b91c1c;
+    background: #fef2f2;
+    border: 1.5px solid #fecaca;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+  <main>
+    <h1>Weekly Carpool (Mon–Thu)</h1>
+    <p class="subtitle">Tap a name to volunteer to drive or mark which kids are riding. Tap again to remove.</p>
+    <div class="status-bar">
+      <div id="status" class="status" role="status" aria-live="polite">Loading schedule…</div>
+      <button type="button" class="refresh-btn" onclick="loadSchedule(true)">Refresh Now</button>
+    </div>
+    <div id="schedule"></div>
+    <button type="button" class="reset-btn" onclick="resetWeek()">Reset Schedule for Next Week</button>
+  </main>
+
+<script>
+  const BIN_ID = "6b1f547e9ae09061bbacda2a";
+  const API_KEY = "$2a$10$7vg6i2B1mfIjQAl4yYgQIO2QfriRp0KeVPF283G9TsFM9z.1itctm";
+
+  const DRIVERS = ["Lukas", "John", "Emily"];
+  const KIDS = ["Jack", "Lena", "Jay", "Ben"];
+  const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday"];
+  const API_URL = `https://api.jsonbin.io/v3/b/${BIN_ID}`;
+
+  let scheduleData = {};
+  let isSaving = false;
+  let hasLoadedOnce = false;
+
+  function setStatus(msg) {
+    document.getElementById("status").textContent = msg;
+  }
+
+  function normalizeRecord(raw) {
+    if (!raw || typeof raw !== "object") return {};
+    const clean = {};
+    for (const day of DAYS) {
+      const d = raw[day];
+      if (d && typeof d === "object") {
+        const riders = {};
+        for (const kid of KIDS) {
+          if (d.riders && d.riders[kid]) riders[kid] = true;
+        }
+        clean[day] = {
+          driver: DRIVERS.includes(d.driver) ? d.driver : "",
+          riders
+        };
+      }
+    }
+    return clean;
+  }
+
+  async function loadSchedule(manual = false) {
+    if (isSaving) return;
+    if (!BIN_ID || BIN_ID === "YOUR_BIN_ID") {
+      setStatus("Missing Bin ID — paste your 24-character Bin ID into index.html.");
+      render();
+      return;
+    }
+    if (manual) setStatus("Checking for latest updates…");
+    try {
+      const res = await fetch(`${API_URL}/latest`, {
+        cache: "no-store",
+        headers: { "X-Access-Key": API_KEY }
+      });
+      if (!res.ok) {
+        setStatus(`Sync error (${res.status}) — check Bin ID & key.`);
+        if (!hasLoadedOnce) render();
+        return;
+      }
+      const json = await res.json();
+      if (json && typeof json.record === "object" && json.record !== null) {
+        scheduleData = normalizeRecord(json.record);
+        hasLoadedOnce = true;
+        render();
+        setStatus("Shared live • Syncs every 5s");
+      }
+    } catch (e) {
+      setStatus(hasLoadedOnce ? "Connection hiccup — keeping current view." : "Could not reach JSONbin.");
+      if (!hasLoadedOnce) render();
+    }
+  }
+
+  async function saveSchedule() {
+    render();
+    if (!BIN_ID || BIN_ID === "YOUR_BIN_ID") {
+      setStatus("Not saved — set your 24-character BIN_ID first.");
+      return;
+    }
+    isSaving = true;
+    setStatus("Saving for everyone…");
+    try {
+      const res = await fetch(API_URL, {
+        method: "PUT",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Access-Key": API_KEY
+        },
+        body: JSON.stringify(scheduleData)
+      });
+      if (!res.ok) {
+        setStatus(`Save error (${res.status}) — check Bin ID & key.`);
+      } else {
+        setStatus("Saved & visible to everyone");
+      }
+    } catch (e) {
+      setStatus("Save failed — check connection.");
+    } finally {
+      isSaving = false;
+    }
+  }
+
+  function toggleDriver(day, driver) {
+    scheduleData[day] = scheduleData[day] || { driver: "", riders: {} };
+    scheduleData[day].driver = scheduleData[day].driver === driver ? "" : driver;
+    saveSchedule();
+  }
+
+  function toggleRider(day, kid) {
+    scheduleData[day] = scheduleData[day] || { driver: "", riders: {} };
+    scheduleData[day].riders = scheduleData[day].riders || {};
+    scheduleData[day].riders[kid] = !scheduleData[day].riders[kid];
+    saveSchedule();
+  }
+
+  function resetWeek() {
+    if (confirm("Clear all drivers and kids for a fresh Monday–Thursday week?")) {
+      scheduleData = {};
+      saveSchedule();
+    }
+  }
+
+  function render() {
+    const container = document.getElementById("schedule");
+    container.innerHTML = DAYS.map(day => {
+      const entry = scheduleData[day] || { driver: "", riders: {} };
+      const count = KIDS.filter(k => entry.riders && entry.riders[k]).length;
+      return `
+        <section class="day-card" aria-labelledby="heading-${day}">
+          <div class="day-title">
+            <span id="heading-${day}">${day}</span>
+            <span class="badge ${entry.driver ? "" : "open"}">
+              ${entry.driver ? `Driver: ${entry.driver}` : "Driver Needed"}
+            </span>
+          </div>
+
+          <fieldset>
+            <legend>Volunteer Driver</legend>
+            <div class="btn-group">
+              ${DRIVERS.map(d => {
+                const active = entry.driver === d;
+                return `<button type="button" class="toggle" data-role="driver" aria-pressed="${active}"
+                  onclick="toggleDriver('${day}', '${d}')">${d}</button>`;
+              }).join("")}
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Kids in Carpool (${count} of 4)</legend>
+            <div class="btn-group">
+              ${KIDS.map(k => {
+                const active = Boolean(entry.riders && entry.riders[k]);
+                return `<button type="button" class="toggle" data-role="rider" aria-pressed="${active}"
+                  onclick="toggleRider('${day}', '${k}')">${active ? "✓ " : ""}${k}</button>`;
+              }).join("")}
+            </div>
+          </fieldset>
+        </section>
+      `;
+    }).join("");
+  }
+
+  loadSchedule();
+  setInterval(() => loadSchedule(false), 5000);
+</script>
+</body>
+</html>
